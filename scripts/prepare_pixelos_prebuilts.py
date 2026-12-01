@@ -64,40 +64,41 @@ def write_cpio(entries):
     return result
 
 
-def read_goodix_replacement(path, entries):
+def read_module_replacement(path, entries, module_filename, label):
     from verify_module_abi import parse_module
 
     modules = {name: contents for name, _, contents in entries}
-    goodix_name = 'lib/modules/goodix_ts.ko'
-    original = parse_module(Path(goodix_name), modules[goodix_name])
+    module_name = f'lib/modules/{module_filename}'
+    original = parse_module(Path(module_name), modules[module_name])
     data = path.read_bytes()
     replacement = parse_module(path, data)
     if original['parse_errors'] or replacement['parse_errors']:
-        raise ValueError('Invalid Goodix kernel module')
+        raise ValueError(f'Invalid {label} kernel module')
     for key in ('module_name', 'vermagic', 'exports'):
         if replacement[key] != original[key]:
-            raise ValueError(f'Goodix module has incompatible {key}')
+            raise ValueError(f'{label} module has incompatible {key}')
     for key in ('alias', 'depends'):
         if replacement['modinfo'].get(key) != original['modinfo'].get(key):
-            raise ValueError(f'Goodix module has incompatible {key}')
+            raise ValueError(f'{label} module has incompatible {key}')
 
     exports = {}
     for line in (REPOSITORY / 'artifacts/pixelos17/core.symvers').read_text().splitlines():
         if line:
             crc, name, *_ = line.split()
             exports[name] = crc
-    for name in ('panel_event_notifier', 'qts'):
-        module_path = Path(f'lib/modules/{name}.ko')
-        dependency = parse_module(module_path, modules[str(module_path)])
-        if dependency['parse_errors']:
-            raise ValueError(f'Invalid dependency module {module_path}')
-        exports.update((symbol, export['crc'])
-                       for symbol, export in dependency['exports'].items())
+    for group in original['modinfo'].get('depends', ()):
+        for name in (item.strip() for item in group.split(',') if item.strip()):
+            module_path = Path(f'lib/modules/{name}.ko')
+            dependency = parse_module(module_path, modules[str(module_path)])
+            if dependency['parse_errors']:
+                raise ValueError(f'Invalid dependency module {module_path}')
+            exports.update((symbol, export['crc'])
+                           for symbol, export in dependency['exports'].items())
     for name, crc in replacement['versions'].items():
         if exports.get(name) != crc:
-            raise ValueError(f'Goodix module has incompatible CRC for {name}')
+            raise ValueError(f'{label} module has incompatible CRC for {name}')
     if replacement['unversioned_strong_imports'] != original['unversioned_strong_imports']:
-        raise ValueError('Goodix module has different unversioned imports')
+        raise ValueError(f'{label} module has different unversioned imports')
 
     return data
 
@@ -108,6 +109,7 @@ def main():
     parser.add_argument('--base-images', type=Path, required=True)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--touch-module', type=Path, help='Compatible rebuilt goodix_ts.ko')
+    parser.add_argument('--display-module', type=Path, help='Compatible rebuilt msm_drm.ko')
     args = parser.parse_args()
     build = args.android_root.resolve()
     output = (args.output or build / 'device/meizu/meizu21Pro/droidspaces-prebuilt').resolve()
@@ -162,8 +164,11 @@ def main():
             for name in ('gcc-pineapple.ko', 'pwm-ir-tx.ko')
         }
         if args.touch_module:
-            module_replacements['goodix_ts.ko'] = read_goodix_replacement(
-                args.touch_module, entries)
+            module_replacements['goodix_ts.ko'] = read_module_replacement(
+                args.touch_module, entries, 'goodix_ts.ko', 'Goodix')
+        if args.display_module:
+            module_replacements['msm_drm.ko'] = read_module_replacement(
+                args.display_module, entries, 'msm_drm.ko', 'MSM DRM')
         ramdisk_replacements = {
             f'lib/modules/{name}': contents for name, contents in module_replacements.items()
         }
@@ -239,7 +244,7 @@ def main():
         for image in (vendor_boot, dlkm):
             run(sys.executable, avbtool, 'verify_image', '--image', image)
         expected_files = dict(lock['prepared_files'])
-        if args.touch_module:
+        if args.touch_module or args.display_module:
             for name in ('vendor_boot.img', 'vendor_dlkm.img'):
                 expected_files[name] = digest(staged / name)
         for relative, expected in expected_files.items():

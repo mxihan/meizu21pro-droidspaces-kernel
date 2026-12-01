@@ -65,6 +65,27 @@ Use the staged inputs as the device's `droidspaces-prebuilt` directory. The
 stripped module used for the verified OTA has SHA-256
 `14a1916ab567987977aea9f07401375bdaf605883fd76d55c64075a4b1013902`.
 
+For a build with runtime LTPO variable refresh rate (ADFR) control, also pass
+the rebuilt `msm_drm.ko` from commit `42672ed033f6d4f242025d68af8b19181dd1330d`
+built with kernel commit `ddd872579d674cdd74033a30d37cd8de1286f5f3` and Android
+Clang `r596125`.
+[Display driver source](https://github.com/mxihan/vendor_qcom_opensource_display-drivers/commit/42672ed033f6d4f242025d68af8b19181dd1330d)
+
+The preparation script verifies `msm_drm.ko` against the pinned kernel symbol
+table and every dependency module in the vendor ramdisk before installing it
+into both `vendor_boot` and `vendor_dlkm`.
+
+```bash
+python3 prebuilts/meizu/droidspaces/scripts/prepare_pixelos_prebuilts.py \
+  --android-root "$PWD" --base-images /path/to/base-images \
+  --touch-module /path/to/goodix_ts.ko \
+  --display-module /path/to/msm_drm.ko \
+  --output /path/to/prepared-ltpo
+```
+
+The stripped `msm_drm.ko` matching this commit has SHA-256
+`3b08439f8a4bdebbbe0b3291b10557764e078f60ce7e8ed975e9605503fc5f06`.
+
 The build regenerates Android init and applies KernelSU before AVB signing.
 The Android build fork also carries this patched init_boot into target-files
 so OTA packaging preserves its ramdisk. KernelSU Manager is installed
